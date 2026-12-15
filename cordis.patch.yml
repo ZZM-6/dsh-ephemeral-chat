@@ -1,0 +1,5 @@
+# Insert the host half (LLM explanation service) into the profile. The loader
+# specifier must equal package.json `name` so the client half is discovered too.
+- insert:
+    - id: dsh-ephemeral-chat
+      name: dsh-ephemeral-chat
