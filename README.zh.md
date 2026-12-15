@@ -10,7 +10,7 @@
 
 **dsh-ephemeral-chat** 是 DeepSeek Harness 的一个插件：在主对话里选中不认识的词、缩写、报错或句子，打开一个不进入主会话的 **临时对话** 侧边栏，把概念问清楚。它适合那种“想弄明白，但不值得在主对话里绕一圈”的时刻。
 
-![临时对话侧边栏正在回答关于所选文字的问题](assets/screenshots/side-chat.png)
+![临时对话侧边栏中的“带上下文”开关与预览](assets/screenshots/side-chat.png)
 
 ## 功能
 

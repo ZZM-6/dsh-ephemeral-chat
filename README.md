@@ -10,7 +10,7 @@ English | [简体中文](README.zh.md)
 
 **dsh-ephemeral-chat** is a plugin for DeepSeek Harness that opens a small **Quick Chat / 临时对话** side chat about text selected in a conversation. It is for the moment when a term, acronym, error message, or sentence is unfamiliar but not worth a detour in the main thread.
 
-![The Quick Chat side chat answering a question about selected text](assets/screenshots/side-chat.png)
+![The Quick Chat side chat with the Include context switch and preview](assets/screenshots/side-chat.png)
 
 ## What it does
 
