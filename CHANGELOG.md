@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0 — 2026-12-15
+
+- Responses now stream into the side chat as the model generates them, using an authenticated SSE route with the existing Connection RPC route as a fallback.
+- Added an optional **带上下文 / Include context** switch, off by default and remembered between chats. When enabled, it attaches the single main-conversation message that contained the selection (up to 8,000 characters) as reference material.
+- Captured context stays in the browser tab's memory and is never added to the right-sidebar tab parameters.
+- Added host tests for the optional context and for streamed text deltas (16 tests total).
+- The side chat still never writes into the main session; the main conversation is not included unless the switch is on.
+
 ## 0.1.0 — 2026-12-15
 
 Initial public release.

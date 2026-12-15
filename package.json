@@ -1,6 +1,6 @@
 {
   "name": "dsh-ephemeral-chat",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Select text in a DeepSeek Harness conversation and ask an ephemeral side chat what it means, without touching the main thread. · 在 DeepSeek Harness 对话中划词，打开不进入主会话的临时对话，问清不熟悉的名词。",
   "type": "module",
   "license": "MIT",

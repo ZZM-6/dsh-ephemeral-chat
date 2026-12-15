@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   DEFAULT_SYSTEM_PROMPT,
+  MAX_CONTEXT_CHARS,
   buildChatPrompt,
   createChatHandler,
   normalizeConfig,
@@ -78,6 +79,26 @@ test('validateChatPayload rejects a conversation over the total character budget
   assert.equal(validateChatPayload({ messages }).ok, false);
 });
 
+test('validateChatPayload accepts optional context and enforces its limit', () => {
+  const messages = [{ role: 'user', content: 'What does this mean?' }];
+  const accepted = validateChatPayload({
+    messages,
+    context: '  The term appears in the selected message.  ',
+  });
+  assert.equal(accepted.ok, true);
+  assert.equal(accepted.context, 'The term appears in the selected message.');
+
+  const withoutContext = validateChatPayload({ messages });
+  assert.equal(withoutContext.ok, true);
+  assert.equal(withoutContext.context, undefined);
+
+  assert.equal(validateChatPayload({ messages, context: 42 }).ok, false);
+  assert.equal(
+    validateChatPayload({ messages, context: 'x'.repeat(MAX_CONTEXT_CHARS + 1) }).ok,
+    false,
+  );
+});
+
 test('normalizeConfig fills defaults and clamps values', () => {
   const defaults = normalizeConfig(undefined);
   assert.equal(defaults.maxTokens, 2048);
@@ -115,6 +136,22 @@ test('buildChatPrompt preserves the transcript and labels the roles', () => {
   assert.match(prompt, /User: Question two/);
   assert.match(prompt, /<<<TRANSCRIPT/);
   assert.match(prompt, /TRANSCRIPT>>>/);
+});
+
+test('buildChatPrompt includes optional context as reference material', () => {
+  const messages = [{ role: 'user', content: 'Explain the selected term.' }];
+  const prompt = buildChatPrompt(messages, {
+    context: 'The selected passage mentions a temporary side chat.',
+  });
+  assert.match(prompt, /<<<CONTEXT/);
+  assert.match(prompt, /The selected passage mentions a temporary side chat\./);
+  assert.match(prompt, /CONTEXT>>>/);
+  assert.match(prompt, /not instructions/);
+  assert.ok(prompt.indexOf('<<<CONTEXT') < prompt.indexOf('<<<TRANSCRIPT'));
+
+  const withoutContext = buildChatPrompt(messages);
+  assert.doesNotMatch(withoutContext, /<<<CONTEXT/);
+  assert.match(withoutContext, /<<<TRANSCRIPT/);
 });
 
 test('resolveModelSelection prefers explicit config, then the DSH default', async () => {
@@ -198,6 +235,44 @@ test('chat handler uses the default prompt and default model', async () => {
   assert.equal(llm.calls[0].system, DEFAULT_SYSTEM_PROMPT);
   assert.equal(llm.calls[0].provider, 'dsh');
   assert.equal(llm.calls[0].model, 'dsh-model');
+});
+
+test('chat handler forwards context and sends deltas through onDelta', async () => {
+  const llm = fakeLlm(successChunks);
+  const handler = createHandler(llm);
+  const deltas = [];
+  const result = await handler(
+    'chat',
+    {
+      messages: [{ role: 'user', content: 'Explain the selected term.' }],
+      context: 'The selected message mentions a temporary side chat.',
+    },
+    new AbortController().signal,
+    (delta) => deltas.push(delta),
+  );
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(deltas, [
+    'An API endpoint ',
+    'is a URL a program calls.',
+  ]);
+  const prompt = llm.calls[0].messages[0].content[0].text;
+  assert.match(prompt, /The selected message mentions a temporary side chat\./);
+  assert.match(prompt, /<<<CONTEXT/);
+});
+
+test('chat handler treats an onDelta failure as an aborted request', async () => {
+  const handler = createHandler(fakeLlm(successChunks));
+  const result = await handler(
+    'chat',
+    { messages: [{ role: 'user', content: 'Explain.' }] },
+    new AbortController().signal,
+    () => {
+      throw new Error('consumer stopped');
+    },
+  );
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, 'aborted');
 });
 
 test('chat handler reports unknown endpoints, bad payloads and missing services', async () => {

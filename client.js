@@ -3,8 +3,8 @@
  *
  * Adds a native right-sidebar tab ("临时对话" / "Quick Chat") and a small
  * toolbar that appears when text is selected inside the main conversation.
- * The tab is deliberately self-contained: it can only see what the user sends
- * to it, never the surrounding conversation, tools, files or memory.
+ * The tab sees only what the user sends to it, plus the message containing
+ * the selection when the user explicitly turns on the context switch.
  */
 window.__ModuleLoader__.load({
   id: 'dsh-ephemeral-chat',
@@ -17,6 +17,8 @@ window.__ModuleLoader__.load({
     const TAB_ID = 'dsh-ephemeral-chat';
     const TAB_KIND = 'dsh-ephemeral-chat';
     const CHANNEL = '/dsh-ephemeral-chat';
+    const MAX_CONTEXT_CHARS = 8000;
+    const CONTEXT_PREF_KEY = 'dsh-ephemeral-chat:include-context';
 
     const DICT = {
       en: {
@@ -27,9 +29,13 @@ window.__ModuleLoader__.load({
         launcherAria: 'Explain the selected text in a temporary side chat',
         newChat: 'New chat',
         selectionLabel: 'Selected passage',
+        contextLabel: 'Include context',
+        contextHint: 'Adds the message containing the selection',
+        contextPreview: 'Preview the context to send',
+        contextChars: 'chars',
         emptyTitle: 'A small chat, separate from the main thread',
         emptyText: 'Select text in the main conversation, then click “Quick Chat” to ask about it here.',
-        emptyTip: 'This chat does not read the main conversation, its files or its tools. It sees only what you send.',
+        emptyTip: 'This chat does not read the main conversation, its files or its tools. The message containing your selection is sent only when “Include context” is on.',
         placeholder: 'Ask a question…',
         send: 'Send',
         stop: 'Stop',
@@ -43,8 +49,9 @@ window.__ModuleLoader__.load({
         errorInvalid: 'The request was not valid.',
         errorEmpty: 'The model returned an empty answer.',
         errorCancelled: 'The request was cancelled.',
+        errorAuth: 'DSH rejected this request. Reload DSH and try again.',
         dismiss: 'Dismiss',
-        hint: 'Enter to send',
+        hint: 'Enter to send · Shift+Enter for a new line',
         footNote: 'Not part of the main thread',
       },
       zh: {
@@ -55,9 +62,13 @@ window.__ModuleLoader__.load({
         launcherAria: '为选中的文字开启一个临时侧边对话',
         newChat: '新对话',
         selectionLabel: '当前选区',
+        contextLabel: '带上下文',
+        contextHint: '附带选中位置所在消息',
+        contextPreview: '查看将发送的上下文',
+        contextChars: '字符',
         emptyTitle: '一个独立于主对话的小对话',
         emptyText: '在主对话里选中不认识的词或句子，点击「临时对话」，就可以在这里提问。',
-        emptyTip: '这里不会读取主对话、文件或工具，只能看到你主动发送的内容。',
+        emptyTip: '这里不会读取主对话、文件或工具。只有打开「带上下文」后，才会把选中位置所在的消息作为参考一起发送。',
         placeholder: '问点什么…',
         send: '发送',
         stop: '停止',
@@ -71,8 +82,9 @@ window.__ModuleLoader__.load({
         errorInvalid: '请求内容不合法。',
         errorEmpty: '模型返回了空内容。',
         errorCancelled: '请求已取消。',
+        errorAuth: 'DSH 拒绝了这次请求，请刷新 DSH 后重试。',
         dismiss: '关闭',
-        hint: 'Enter 发送',
+        hint: 'Enter 发送 · Shift+Enter 换行',
         footNote: '不写入主对话',
       },
     };
@@ -150,6 +162,253 @@ window.__ModuleLoader__.load({
         /* fall through */
       }
       return `ec-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    }
+
+    // -------------------------------------------------------- context capture
+
+    // Kept only in this page's memory so the captured message never leaks into
+    // the right-sidebar's persisted navigation params.
+    let pendingSelectionContext = { requestId: '', text: '' };
+
+    function rememberSelectionContext(requestId, text) {
+      pendingSelectionContext = {
+        requestId,
+        text: typeof text === 'string' ? text.slice(0, MAX_CONTEXT_CHARS) : '',
+      };
+    }
+
+    function pendingContextFor(requestId) {
+      return pendingSelectionContext.requestId === requestId
+        ? pendingSelectionContext.text
+        : '';
+    }
+
+    function readContextPreference() {
+      try {
+        return window.localStorage?.getItem(CONTEXT_PREF_KEY) === 'on';
+      } catch {
+        return false;
+      }
+    }
+
+    function writeContextPreference(value) {
+      try {
+        window.localStorage?.setItem(CONTEXT_PREF_KEY, value ? 'on' : 'off');
+      } catch {
+        /* preference persistence is best effort */
+      }
+    }
+
+    function captureSelectionContext(selection) {
+      try {
+        const anchor = selection.anchorNode;
+        const focus = selection.focusNode;
+        const anchorEl = anchor?.nodeType === 1 ? anchor : anchor?.parentElement;
+        const focusEl = focus?.nodeType === 1 ? focus : focus?.parentElement;
+        const node =
+          anchorEl?.closest?.('[data-slot="conversation.chat.node"]') ||
+          focusEl?.closest?.('[data-slot="conversation.chat.node"]');
+        if (!node) return '';
+
+        const clone = node.cloneNode(true);
+        clone
+          .querySelectorAll?.(
+            'button, [role="button"], svg, script, style, [data-dsh-ephemeral-chat]',
+          )
+          .forEach((element) => element.remove());
+        const raw = String(clone.textContent || '')
+          .replace(/\r\n?/g, '\n')
+          .replace(/[ \t]+\n/g, '\n')
+          .replace(/\n{3,}/g, '\n\n')
+          .trim();
+        if (!raw) return '';
+        if (raw.length <= MAX_CONTEXT_CHARS) return raw;
+
+        const selected = String(selection.toString?.() || '').trim();
+        let position = selected ? raw.indexOf(selected) : -1;
+        if (position < 0 && selected.length > 40) {
+          position = raw.indexOf(selected.slice(0, 40));
+        }
+        if (position < 0) return `${raw.slice(0, MAX_CONTEXT_CHARS - 1)}…`;
+
+        const budget = MAX_CONTEXT_CHARS;
+        let start = Math.max(0, position - Math.floor(budget / 2));
+        let end = Math.min(raw.length, start + budget);
+        start = Math.max(0, end - budget);
+        const prefix = start > 0 ? '…' : '';
+        const suffix = end < raw.length ? '…' : '';
+        const bodyBudget = budget - prefix.length - suffix.length;
+        return `${prefix}${raw.slice(start, end).slice(0, bodyBudget)}${suffix}`;
+      } catch {
+        return '';
+      }
+    }
+
+    // --------------------------------------------------------------- streaming
+
+    function makeFailure(code, message) {
+      const failure = new Error(message);
+      failure.code = code;
+      return failure;
+    }
+
+    function getStreamFetch() {
+      try {
+        const transport = globalThis.__DSH_TRANSPORT__;
+        if (transport && typeof transport.fetch === 'function') {
+          return transport.fetch.bind(transport);
+        }
+      } catch {
+        /* fall through to the page fetch */
+      }
+      if (typeof globalThis.fetch === 'function') {
+        return globalThis.fetch.bind(globalThis);
+      }
+      return null;
+    }
+
+    async function streamChatRequest({ messages, context, signal, onDelta }) {
+      const fetchFn = getStreamFetch();
+      if (!fetchFn) {
+        throw makeFailure('stream-unavailable', 'Streaming fetch is unavailable.');
+      }
+
+      let response;
+      try {
+        response = await fetchFn(`${CHANNEL}/stream`.slice(1), {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            accept: 'text/event-stream',
+          },
+          body: JSON.stringify({
+            type: 'client-request',
+            rpcId: createRequestId(),
+            method: 'chat',
+            payload: context ? { messages, context } : { messages },
+          }),
+          signal,
+          credentials: 'same-origin',
+        });
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        throw makeFailure(
+          'stream-unavailable',
+          error?.message || 'The streaming request failed.',
+        );
+      }
+
+      if (!response?.ok) {
+        const status = response?.status;
+        if (status === 404 || status === 405 || status === 415) {
+          throw makeFailure('stream-unavailable', `HTTP ${status}`);
+        }
+        if (status === 401 || status === 403) {
+          throw makeFailure('unauthorized', `HTTP ${status}`);
+        }
+        throw makeFailure('upstream-error', `HTTP ${status || 'error'}`);
+      }
+
+      const contentType = String(response.headers?.get?.('content-type') || '');
+      if (!contentType.toLowerCase().includes('text/event-stream') || !response.body) {
+        throw makeFailure('stream-unavailable', 'The host did not return an event stream.');
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let text = '';
+      let done = false;
+
+      try {
+        while (true) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          buffer = `${buffer}${decoder.decode(chunk.value, { stream: true })}`.replace(
+            /\r\n/g,
+            '\n',
+          );
+          let boundary;
+          while ((boundary = buffer.indexOf('\n\n')) !== -1) {
+            const frame = buffer.slice(0, boundary);
+            buffer = buffer.slice(boundary + 2);
+            const data = frame
+              .split('\n')
+              .filter((line) => line.startsWith('data:'))
+              .map((line) => line.slice(5).replace(/^ /, ''))
+              .join('\n');
+            if (!data) continue;
+
+            let event;
+            try {
+              event = JSON.parse(data);
+            } catch {
+              continue;
+            }
+            if (!event || typeof event !== 'object') continue;
+
+            if (event.type === 'delta' && typeof event.text === 'string') {
+              text += event.text;
+              if (typeof onDelta === 'function') onDelta(event.text);
+            } else if (event.type === 'done') {
+              done = true;
+              if (typeof event.text === 'string') text = event.text;
+            } else if (event.type === 'error') {
+              try {
+                await reader.cancel();
+              } catch {
+                /* the stream may already be closed */
+              }
+              throw makeFailure(
+                event.error?.code || 'upstream-error',
+                event.error?.message || 'The model request failed.',
+              );
+            }
+          }
+        }
+      } finally {
+        try {
+          reader.releaseLock();
+        } catch {
+          /* ignore */
+        }
+      }
+
+      if (signal?.aborted) throw makeFailure('aborted', 'The request was cancelled.');
+      if (!done) {
+        throw makeFailure('upstream-error', 'The answer stream ended before completion.');
+      }
+      const answer = text.trim();
+      if (!answer) throw makeFailure('empty-answer', 'The model returned an empty answer.');
+      return answer;
+    }
+
+    async function requestAnswer({ connection, messages, context, signal, onDelta }) {
+      try {
+        return await streamChatRequest({ messages, context, signal, onDelta });
+      } catch (failure) {
+        if (signal?.aborted) throw failure;
+        if (failure?.code !== 'stream-unavailable') throw failure;
+      }
+
+      if (!connection?.rpc || typeof connection.rpc.call !== 'function') {
+        throw makeFailure('no-connection', 'The DSH connection is unavailable.');
+      }
+      const result = await connection.rpc.call(
+        CHANNEL,
+        'chat',
+        context ? { messages, context } : { messages },
+        signal,
+      );
+      if (!result || result.ok !== true) {
+        throw makeFailure(
+          result?.error?.code || 'upstream-error',
+          result?.error?.message || 'The request failed.',
+        );
+      }
+      const answer = typeof result.value?.text === 'string' ? result.value.text.trim() : '';
+      if (!answer) throw makeFailure('empty-answer', 'The model returned an empty answer.');
+      return answer;
     }
 
     // ------------------------------------------------------------------ icons
@@ -543,6 +802,45 @@ window.__ModuleLoader__.load({
   max-height: 82px; overflow: auto; white-space: pre-wrap; word-break: break-word;
   line-height: 1.5; font-size: 12px;
 }
+.dsh-ec-context { flex-shrink: 0; margin: 6px 11px 0; }
+.dsh-ec-context-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 6px 8px; border: 1px solid var(--dsw-alias-border-l1, rgba(128,128,128,.25));
+  border-radius: 6px; background: transparent;
+}
+.dsh-ec-context-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.dsh-ec-context-label { font-size: 12px; font-weight: 600; line-height: 1.35; }
+.dsh-ec-context-hint {
+  font-size: 10px; line-height: 1.35; color: var(--dsw-alias-label-secondary, #6b7280);
+}
+.dsh-ec-switch {
+  position: relative; flex: none; width: 30px; height: 17px; padding: 0; cursor: pointer;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.45));
+  border-radius: 999px; background: transparent;
+  transition: background .15s, border-color .15s;
+}
+.dsh-ec-switch:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary, #4f7cff); outline-offset: 2px; }
+.dsh-ec-switch-knob {
+  position: absolute; top: 2px; left: 2px; width: 11px; height: 11px; border-radius: 50%;
+  background: var(--dsw-alias-label-secondary, #6b7280); transition: transform .15s, background .15s;
+}
+.dsh-ec-switch-on {
+  background: var(--dsw-alias-brand-primary, #4f7cff);
+  border-color: var(--dsw-alias-brand-primary, #4f7cff);
+}
+.dsh-ec-switch-on .dsh-ec-switch-knob { transform: translateX(13px); background: #fff; }
+.dsh-ec-context-details {
+  margin-top: 4px; font-size: 11px; line-height: 1.5;
+  color: var(--dsw-alias-label-secondary, #6b7280);
+}
+.dsh-ec-context-details summary { cursor: pointer; user-select: none; padding: 0 2px; }
+.dsh-ec-context-preview {
+  max-height: 180px; margin-top: 4px; padding: 7px 9px; overflow: auto;
+  white-space: pre-wrap; word-break: break-word;
+  border: 1px solid var(--dsw-alias-border-l1, rgba(128,128,128,.25));
+  border-radius: 6px; background: var(--dsw-alias-bg-layer-1, #f7f8fa);
+  color: var(--dsw-alias-label-primary, #1f2328);
+}
 .dsh-ec-messages {
   flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column;
   gap: 14px; padding: 12px 11px 8px; scrollbar-width: thin;
@@ -706,6 +1004,7 @@ window.__ModuleLoader__.load({
       const code = error?.code;
       const t = (key) => translate(locale, key);
       if (code === 'no-connection') return t('errorConnection');
+      if (code === 'unauthorized') return t('errorAuth');
       if (code === 'no-model') return t('errorNoModel');
       if (code === 'empty-answer') return t('errorEmpty');
       if (code === 'aborted') return t('errorCancelled');
@@ -734,6 +1033,9 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false);
       const [error, setError] = useState('');
       const [selectionText, setSelectionText] = useState('');
+      const [streamingText, setStreamingText] = useState('');
+      const [contextText, setContextText] = useState('');
+      const [includeContext, setIncludeContext] = useState(readContextPreference);
 
       const messagesRef = useRef(null);
       const inputRef = useRef(null);
@@ -753,6 +1055,8 @@ window.__ModuleLoader__.load({
         setBusy(false);
         setError('');
         setMessages([]);
+        setStreamingText('');
+        setContextText(pendingContextFor(requestId));
         setSelectionText(requestedSelection);
         setInput(requestedSelection ? questionFor(requestedSelection, locale) : '');
       }, [requestId]);
@@ -776,7 +1080,7 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         const element = messagesRef.current;
         if (element) element.scrollTop = element.scrollHeight;
-      }, [messages, busy, error]);
+      }, [messages, streamingText, busy, error]);
 
       useEffect(() => {
         const element = inputRef.current;
@@ -793,8 +1097,19 @@ window.__ModuleLoader__.load({
         setBusy(false);
         setError('');
         setMessages([]);
+        setStreamingText('');
+        setContextText('');
         setSelectionText('');
         setInput('');
+      }
+
+      function toggleContext() {
+        if (!contextText) return;
+        setIncludeContext((previous) => {
+          const next = !previous;
+          writeContextPreference(next);
+          return next;
+        });
       }
 
       function stop() {
@@ -812,50 +1127,59 @@ window.__ModuleLoader__.load({
         const runId = ++runRef.current;
         const controller = new AbortController();
         abortRef.current = controller;
+        const context = includeContext && contextText ? contextText : undefined;
+        let received = '';
 
         setMessages(nextMessages);
+        setStreamingText('');
         setInput('');
         setBusy(true);
         setError('');
 
         try {
-          const connection = ctx.get?.('connection');
-          if (!connection?.rpc || typeof connection.rpc.call !== 'function') {
-            const failure = new Error('connection unavailable');
-            failure.code = 'no-connection';
-            throw failure;
-          }
-          const result = await connection.rpc.call(
-            CHANNEL,
-            'chat',
-            { messages: nextMessages },
-            controller.signal,
-          );
+          const answer = await requestAnswer({
+            connection: ctx.get?.('connection'),
+            messages: nextMessages,
+            context,
+            signal: controller.signal,
+            onDelta: (delta) => {
+              if (runId !== runRef.current || controller.signal.aborted) return;
+              received += delta;
+              setStreamingText(received);
+            },
+          });
           if (runId !== runRef.current) return;
-          if (!result || result.ok !== true) {
-            const failure = new Error(result?.error?.message || t('errorGeneric'));
-            failure.code = result?.error?.code;
-            throw failure;
-          }
-          const answer = typeof result.value?.text === 'string' ? result.value.text.trim() : '';
-          if (!answer) {
-            const failure = new Error('empty answer');
-            failure.code = 'empty-answer';
-            throw failure;
-          }
           setMessages([...nextMessages, { role: 'assistant', content: answer }]);
+          setStreamingText('');
           setBusy(false);
         } catch (failure) {
           if (runId !== runRef.current) return;
-          setMessages(previousMessages);
-          setInput(text);
-          setBusy(false);
           if (controller.signal.aborted) {
+            if (received.trim()) {
+              setMessages([...nextMessages, { role: 'assistant', content: received.trim() }]);
+            } else {
+              setMessages(previousMessages);
+              setInput(text);
+            }
+            setStreamingText('');
+            setBusy(false);
             setError('');
             return;
           }
+          if (received.trim()) {
+            setMessages([...nextMessages, { role: 'assistant', content: received.trim() }]);
+            setStreamingText('');
+            setBusy(false);
+            setError(describeError(failure, locale));
+            return;
+          }
+          setMessages(previousMessages);
+          setStreamingText('');
+          setInput(text);
+          setBusy(false);
           setError(describeError(failure, locale));
         } finally {
+          if (runId === runRef.current) setStreamingText('');
           if (abortRef.current === controller) abortRef.current = null;
         }
       }
@@ -899,7 +1223,16 @@ window.__ModuleLoader__.load({
         );
       });
 
-      const thinking = busy
+      const streamingMessage = streamingText
+        ? h(
+            'div',
+            { className: 'dsh-ec-msg dsh-ec-msg-assistant' },
+            h('div', { className: 'dsh-ec-msg-role' }, t('assistant')),
+            h('div', { className: 'dsh-ec-answer' }, renderMarkdown(streamingText)),
+          )
+        : null;
+
+      const thinking = busy && !streamingText
         ? h(
             'div',
             { className: 'dsh-ec-msg dsh-ec-msg-assistant' },
@@ -951,6 +1284,46 @@ window.__ModuleLoader__.load({
           )
         : null;
 
+      const contextPanel = contextText
+        ? h(
+            'div',
+            { className: 'dsh-ec-context' },
+            h(
+              'div',
+              { className: 'dsh-ec-context-row' },
+              h(
+                'div',
+                { className: 'dsh-ec-context-text' },
+                h('span', { className: 'dsh-ec-context-label' }, t('contextLabel')),
+                h('span', { className: 'dsh-ec-context-hint' }, t('contextHint')),
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  role: 'switch',
+                  className: `dsh-ec-switch${includeContext ? ' dsh-ec-switch-on' : ''}`,
+                  'aria-checked': includeContext,
+                  'aria-label': t('contextLabel'),
+                  title: t('contextHint'),
+                  onClick: toggleContext,
+                },
+                h('span', { className: 'dsh-ec-switch-knob', 'aria-hidden': 'true' }),
+              ),
+            ),
+            h(
+              'details',
+              { className: 'dsh-ec-context-details' },
+              h(
+                'summary',
+                null,
+                `${t('contextPreview')} (${contextText.length} ${t('contextChars')})`,
+              ),
+              h('div', { className: 'dsh-ec-context-preview' }, contextText),
+            ),
+          )
+        : null;
+
       return h(
         'div',
         { className: 'dsh-ec-side-root', 'data-dsh-ephemeral-chat': 'chat' },
@@ -975,11 +1348,13 @@ window.__ModuleLoader__.load({
           ),
         ),
         selectionCard,
+        contextPanel,
         h(
           'div',
           { className: 'dsh-ec-messages', ref: messagesRef, role: 'log', 'aria-live': 'polite' },
           empty,
           renderedMessages,
+          streamingMessage,
           thinking,
         ),
         errorBanner,
@@ -1028,7 +1403,13 @@ window.__ModuleLoader__.load({
     function SelectionLauncher(props) {
       const locale = useLocale(props.localeStore);
       const t = (key) => translate(locale, key);
-      const [state, setState] = useState({ visible: false, text: '', top: 0, left: 0 });
+      const [state, setState] = useState({
+        visible: false,
+        text: '',
+        context: '',
+        top: 0,
+        left: 0,
+      });
       const onAskRef = useRef(props.onAsk);
       onAskRef.current = props.onAsk;
 
@@ -1100,7 +1481,8 @@ window.__ModuleLoader__.load({
           let top = rect.top - buttonHeight - gap;
           if (top < 8) top = Math.min(window.innerHeight - buttonHeight - 8, rect.bottom + gap);
           top = Math.max(8, top);
-          setState({ visible: true, text, top, left });
+          const context = captureSelectionContext(selection);
+          setState({ visible: true, text, context, top, left });
         };
 
         const schedule = () => {
@@ -1157,6 +1539,7 @@ window.__ModuleLoader__.load({
         event.preventDefault();
         event.stopPropagation();
         const text = state.text;
+        const context = state.context;
         if (!text) return;
         setState((previous) => ({ ...previous, visible: false }));
         try {
@@ -1164,7 +1547,7 @@ window.__ModuleLoader__.load({
         } catch {
           /* ignore */
         }
-        onAskRef.current?.(text);
+        onAskRef.current?.(text, context);
       };
 
       return h(
@@ -1243,10 +1626,12 @@ window.__ModuleLoader__.load({
           document.body.appendChild(host);
           const root =
             typeof ReactDOM.createRoot === 'function' ? ReactDOM.createRoot(host) : null;
-          const onAsk = (text) => {
+          const onAsk = (text, context) => {
+            const requestId = createRequestId();
+            rememberSelectionContext(requestId, context);
             try {
               sidebar.openTab(TAB_KIND, {
-                params: { selection: text, requestId: createRequestId() },
+                params: { selection: text, requestId },
               });
             } catch (error) {
               console.warn(
