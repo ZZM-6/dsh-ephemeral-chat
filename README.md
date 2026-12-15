@@ -6,6 +6,8 @@
 
 English | [简体中文](README.zh.md)
 
+[![CI](https://github.com/ZZM-6/dsh-ephemeral-chat/actions/workflows/ci.yml/badge.svg)](https://github.com/ZZM-6/dsh-ephemeral-chat/actions/workflows/ci.yml)
+
 **dsh-ephemeral-chat** is a plugin for DeepSeek Harness that opens a small **Quick Chat / 临时对话** side chat about text selected in a conversation. It is for the moment when a term, acronym, error message, or sentence is unfamiliar but not worth a detour in the main thread.
 
 ![The Quick Chat side chat answering a question about selected text](assets/screenshots/side-chat.png)
@@ -35,9 +37,15 @@ The plugin relies on the Web right-sidebar extension API, so it is not available
 ### From DSH (recommended)
 
 1. Open **Plugins** in DSH.
-2. Install this plugin from the plugin market (when listed), or from this repository's GitHub URL / its npm package name.
+2. Install this plugin from the plugin market (when listed), or from <https://github.com/ZZM-6/dsh-ephemeral-chat>.
 3. Enable `dsh-ephemeral-chat` if it is not already enabled.
 4. Reload the Web GUI if DSH asks you to.
+
+From a non-Desktop DSH profile, you can install the GitHub repository directly:
+
+```sh
+dsh plugin --profile <profile> add github:ZZM-6/dsh-ephemeral-chat
+```
 
 To install from a local checkout during development:
 

@@ -4,11 +4,14 @@ This file is a maintainer checklist, not part of the runtime plugin.
 
 ## 1. Push to GitHub
 
-Create a public repository named `dsh-ephemeral-chat`, then push this project to its `main` branch.
+The target repository is <https://github.com/ZZM-6/dsh-ephemeral-chat>. Create it as a public repository, then push this project's `main` branch:
 
-Set the GitHub topic **`dsh-plugin`** on the repository (the plugin catalog requires it). A GitHub Release with a tag such as `v0.1.0` is recommended but not required for a bundle that is installable from source.
+```sh
+git remote add origin https://github.com/ZZM-6/dsh-ephemeral-chat.git
+git push -u origin main
+```
 
-If you want the repository metadata and install examples to use absolute URLs, fill in the `repository`, `homepage`, and `bugs` fields in `package.json` and use the repository URL in the READMEs.
+The repository metadata (`repository`, `homepage`, `bugs`) and README badges already use this URL. Set the GitHub topic **`dsh-plugin`** on the repository (the plugin catalog requires it). A GitHub Release with a tag such as `v0.1.0` is recommended but not required for a bundle that is installable from source.
 
 ## 2. Optional: publish to npm
 
@@ -23,16 +26,16 @@ The catalog behind the DSH plugin market is **`awesome-dsh-plugin/awesome-dsh-pl
 File name:
 
 ```text
-data/plugins/<owner>__dsh-ephemeral-chat.yml
+data/plugins/ZZM-6__dsh-ephemeral-chat.yml
 ```
 
-Example entry (replace `<owner>` with the GitHub account that owns the repository):
+Entry:
 
 ```yaml
-url: https://github.com/<owner>/dsh-ephemeral-chat
-name: <owner>/dsh-ephemeral-chat
+url: https://github.com/ZZM-6/dsh-ephemeral-chat
+name: ZZM-6/dsh-ephemeral-chat
 category: ui
-icon: https://raw.githubusercontent.com/<owner>/dsh-ephemeral-chat/main/assets/icon.png
+icon: https://raw.githubusercontent.com/ZZM-6/dsh-ephemeral-chat/main/assets/icon.png
 description:
   en: Opens a temporary side chat about text selected in a DeepSeek Harness conversation, without adding to the main thread.
   zh: 在 DeepSeek Harness 对话中划选文字，打开不进入主对话的临时对话，用来问清不熟悉的名词或句子。

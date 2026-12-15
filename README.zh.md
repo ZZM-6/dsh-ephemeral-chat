@@ -6,6 +6,8 @@
 
 [English](README.md) | 简体中文
 
+[![CI](https://github.com/ZZM-6/dsh-ephemeral-chat/actions/workflows/ci.yml/badge.svg)](https://github.com/ZZM-6/dsh-ephemeral-chat/actions/workflows/ci.yml)
+
 **dsh-ephemeral-chat** 是 DeepSeek Harness 的一个插件：在主对话里选中不认识的词、缩写、报错或句子，打开一个不进入主会话的 **临时对话** 侧边栏，把概念问清楚。它适合那种“想弄明白，但不值得在主对话里绕一圈”的时刻。
 
 ![临时对话侧边栏正在回答关于所选文字的问题](assets/screenshots/side-chat.png)
@@ -35,9 +37,15 @@
 ### 在 DSH 中安装（推荐）
 
 1. 打开 DSH 的 **插件** 页面。
-2. 从插件市场安装（上架后），或填入本仓库的 GitHub 地址 / npm 包名安装。
+2. 从插件市场安装（上架后），或填入本仓库地址 <https://github.com/ZZM-6/dsh-ephemeral-chat> 安装。
 3. 如果 `dsh-ephemeral-chat` 还没有启用，启用它。
 4. 如果 DSH 提示需要刷新，刷新一下 Web 界面。
+
+在非桌面版 DSH profile 中，也可以直接从 GitHub 安装：
+
+```sh
+dsh plugin --profile <profile> add github:ZZM-6/dsh-ephemeral-chat
+```
 
 本地开发时，可以把源码 checkout 以 `link:` 方式加入一个非桌面 profile：
 

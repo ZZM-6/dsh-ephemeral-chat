@@ -5,6 +5,14 @@
   "type": "module",
   "license": "MIT",
   "author": "ZZM",
+  "homepage": "https://github.com/ZZM-6/dsh-ephemeral-chat#readme",
+  "bugs": {
+    "url": "https://github.com/ZZM-6/dsh-ephemeral-chat/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ZZM-6/dsh-ephemeral-chat.git"
+  },
   "main": "index.js",
   "keywords": [
     "deepseek",
